@@ -173,7 +173,7 @@ FREAKY = (
     "oh yeah just keep going im so close",
     "im leaking so bad",
     "whip me",
-    'im gonna cum all over your face",
+    "im gonna cum all over your face",
     "i'm about to cum",
     "flash me",
     "i'll eat you out so good",
