@@ -22,6 +22,7 @@ WEBHOOK_NAME = "Speech Lock Relay"
 class SpeechBot(commands.Bot):
 
     def __init__(self):
+
         intents = discord.Intents.default()
         intents.message_content = True
 
@@ -39,7 +40,9 @@ class SpeechBot(commands.Bot):
     async def setup_hook(self):
 
         for module in pkgutil.iter_modules(locks.__path__):
+
             if not module.name.startswith("_"):
+
                 await self.load_extension(
                     f"locks.{module.name}"
                 )
@@ -47,10 +50,15 @@ class SpeechBot(commands.Bot):
         guild_id = os.getenv("TEST_GUILD_ID")
 
         if guild_id:
+
             guild = discord.Object(id=int(guild_id))
+
             self.tree.copy_global_to(guild=guild)
+
             synced = await self.tree.sync(guild=guild)
+
         else:
+
             synced = await self.tree.sync()
 
         log.info("Synced %d commands", len(synced))
@@ -64,6 +72,7 @@ class SpeechBot(commands.Bot):
     ):
 
         if key in self.transforms:
+
             raise ValueError(f"Duplicate lock: {key}")
 
         self.transforms[key] = transform
@@ -73,29 +82,20 @@ class SpeechBot(commands.Bot):
             description=description
         )
         @app_commands.guild_only()
-        @app_commands.default_permissions(
-            manage_messages=True
-        )
-        @app_commands.checks.has_permissions(
-            manage_messages=True
-        )
         async def apply_lock(
             interaction: discord.Interaction,
             member: discord.Member
         ):
 
             guild = interaction.guild
-            actor = interaction.user
 
-            if member.bot or member == guild.owner or (
-                actor != guild.owner
-                and actor != member
-                and member.top_role >= actor.top_role
-            ):
+            if member.bot:
+
                 await interaction.response.send_message(
-                    "You cannot lock that member.",
+                    "You cannot lock a bot.",
                     ephemeral=True
                 )
+
                 return
 
             self.db.set(
@@ -107,7 +107,7 @@ class SpeechBot(commands.Bot):
             await interaction.response.send_message(
                 f"**{member.display_name}** now has the "
                 f"**{key} lock**.",
-                allowed_mentions=discord.AllowedMentions.none(),
+                allowed_mentions=discord.AllowedMentions.none()
             )
 
         self.tree.add_command(apply_lock)
@@ -117,6 +117,7 @@ class SpeechBot(commands.Bot):
         hook = self.webhooks.get(channel.id)
 
         if hook is not None:
+
             return hook
 
         for hook in await channel.webhooks():
@@ -126,7 +127,9 @@ class SpeechBot(commands.Bot):
                 and hook.token
                 and hook.type == discord.WebhookType.incoming
             ):
+
                 self.webhooks[channel.id] = hook
+
                 return hook
 
         hook = await channel.create_webhook(
@@ -148,6 +151,7 @@ class SpeechBot(commands.Bot):
     async def on_message_edit(self, before, after):
 
         if before.content != after.content:
+
             await self.rewrite_message(after)
 
     async def rewrite_message(self, message):
@@ -164,6 +168,7 @@ class SpeechBot(commands.Bot):
                 discord.MessageType.reply
             )
         ):
+
             return
 
         channel = message.channel
@@ -177,12 +182,14 @@ class SpeechBot(commands.Bot):
         parent = thread.parent if thread else channel
 
         if not isinstance(parent, discord.TextChannel):
+
             return
 
         guild_id = message.guild.id
         user_id = message.author.id
 
         if not self.db.get(guild_id, user_id):
+
             return
 
         mutex = self.channel_locks.setdefault(
@@ -193,22 +200,31 @@ class SpeechBot(commands.Bot):
         async with mutex:
 
             key = self.db.get(guild_id, user_id)
+
             transform = self.transforms.get(key)
 
             if not transform:
+
                 return
 
             me = message.guild.me
+
+            if me is None:
+
+                return
+
             permissions = channel.permissions_for(me)
 
             if (
                 not permissions.manage_messages
                 or not parent.permissions_for(me).manage_webhooks
             ):
+
                 log.warning(
                     "Missing permissions in channel %s",
                     channel.id
                 )
+
                 return
 
             result = transform(message.content)
@@ -218,16 +234,21 @@ class SpeechBot(commands.Bot):
                 or not result
                 or len(result) > 2000
             ):
+
                 return
 
             try:
+
                 current = await channel.fetch_message(
                     message.id
                 )
+
             except discord.HTTPException:
+
                 return
 
             if current.content != message.content:
+
                 return
 
             files = []
@@ -236,6 +257,7 @@ class SpeechBot(commands.Bot):
             try:
 
                 for attachment in message.attachments:
+
                     files.append(
                         await attachment.to_file(
                             use_cached=True
@@ -251,6 +273,7 @@ class SpeechBot(commands.Bot):
                 )
 
                 if files:
+
                     options["files"] = files
 
                 sent = await hook.send(
@@ -261,7 +284,7 @@ class SpeechBot(commands.Bot):
                     ),
                     allowed_mentions=discord.AllowedMentions.none(),
                     wait=True,
-                    **options,
+                    **options
                 )
 
                 await message.delete()
@@ -269,9 +292,13 @@ class SpeechBot(commands.Bot):
             except discord.HTTPException:
 
                 if sent is not None:
+
                     try:
+
                         await sent.delete()
+
                     except discord.HTTPException:
+
                         log.exception(
                             "Could not remove duplicate webhook message"
                         )
@@ -286,6 +313,7 @@ class SpeechBot(commands.Bot):
             finally:
 
                 for file in files:
+
                     file.close()
 
 
@@ -297,26 +325,12 @@ bot = SpeechBot()
     description="Remove a member's speech lock"
 )
 @app_commands.guild_only()
-@app_commands.default_permissions(manage_messages=True)
-@app_commands.checks.has_permissions(manage_messages=True)
 async def unlock(
     interaction: discord.Interaction,
     member: discord.Member
 ):
 
     guild = interaction.guild
-    actor = interaction.user
-
-    if (
-        actor != guild.owner
-        and actor != member
-        and member.top_role >= actor.top_role
-    ):
-        await interaction.response.send_message(
-            "You cannot unlock that member.",
-            ephemeral=True
-        )
-        return
 
     removed = bot.db.remove(
         guild.id,
@@ -327,7 +341,7 @@ async def unlock(
         f"**{member.display_name}** has been unlocked."
         if removed
         else "That member is not locked.",
-        allowed_mentions=discord.AllowedMentions.none(),
+        allowed_mentions=discord.AllowedMentions.none()
     )
 
 
@@ -338,8 +352,11 @@ async def command_error(
 ):
 
     if isinstance(error, app_commands.CheckFailure):
+
         reply = "You do not have permission to use this command."
+
     else:
+
         log.error(
             "Command failed",
             exc_info=(
@@ -352,11 +369,14 @@ async def command_error(
         reply = "An error occurred. Check the bot logs."
 
     if interaction.response.is_done():
+
         await interaction.followup.send(
             reply,
             ephemeral=True
         )
+
     else:
+
         await interaction.response.send_message(
             reply,
             ephemeral=True
@@ -368,6 +388,7 @@ if __name__ == "__main__":
     token = os.getenv("DISCORD_TOKEN")
 
     if not token:
+
         raise RuntimeError(
             "Set DISCORD_TOKEN in your .env file."
         )
