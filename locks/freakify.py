@@ -80,6 +80,9 @@ THIRSTY = (
     "*exhales shakily*",
     "*stifled moan*",
     "let me grab it",
+    "suck me",
+    "ride me mommy",
+    "open your mouth",
 )
 
 FREAKY = (
@@ -173,6 +176,18 @@ FREAKY = (
     'im gonna cum all over your face",
     "i'm about to cum",
     "flash me",
+    "i'll eat you out so good",
+    "rub yourself for me",
+    "stroke your cock for me",
+    "god you make me cum so much",
+    "nghhh~ god~ it's everywhere~",
+    "swallow it",
+    "send me a video i need to cum",
+    "i need a blowjob so bad",
+    "ill cum down your throat",
+    "spread your legs for me",
+    "i need you to squirt in my mouth",
+    "i know you love it when i fuck you like this",
 )
 
 
