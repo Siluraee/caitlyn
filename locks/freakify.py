@@ -22,6 +22,7 @@ SUBTLE = (
     "mommy",
     "daddy",
     "it's everywhere",
+    "*buzz buzz*",
 )
 
 THIRSTY = (
@@ -188,6 +189,7 @@ FREAKY = (
     "spread your legs for me",
     "i need you to squirt in my mouth",
     "i know you love it when i fuck you like this",
+    "*buzz buzz*",
 )
 
 
