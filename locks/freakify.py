@@ -11,16 +11,15 @@ PROTECTED = re.compile(
 )
 
 SUBTLE = (
-    "ngl",
-    "got distracted for a second",
-    "hold on",
-    "goddamn",
+    "mm",
+    "nghh..",
+    "hold on fuck...",
+    "ahhh",
     "sorry i need a minute",
-    "anyway",
-    "i need to focus",
-    "wait",
-    "my bad",
-    "say it again"
+    "sexy",
+    "keep moving",
+    "say it again",
+    "i-i'm so close",
 )
 
 THIRSTY = (
@@ -168,6 +167,21 @@ FREAKY = (
     "*lets out a shaky whimper*",
     "*moans again*",
     "*breathing unevenly*",
+    "i think i'm gonna cum",
+    "oh yeah keep going for daddy",
+    "send me nudes",
+    "tit pic when?",
+    "dick pic when?",
+    "moan for me",
+    "god you're so good for me mommy",
+    "im so hard for you",
+    "let's fuck",
+    "keep going im almost there",
+    "i'm gonna fuck you so hard",
+    "fuck me",
+    "spread your legs for me",
+    "oh yeah just keep going im so close",
+    "im leaking so bad",
 )
 
 
