@@ -360,14 +360,12 @@ async def setup(bot):
 
                 if mode == "freak":
 
-                    if (
-                        not channel.is_nsfw()
-                        or channel.permissions_for(
-                            message.guild.default_role
-                        ).view_channel
-                    ):
+                   if channel.permissions_for(
+                message.guild.default_role
+                ).view_channel:
 
-                        return
+                    return
+
 
                     # Preserve previous settings until re-enabled.
                     if role_id is not None:
