@@ -195,15 +195,6 @@ async def setup(bot):
 
                     return
 
-                if not channel.is_nsfw():
-
-                    await interaction.response.send_message(
-                        "Freakify roulette requires an age-restricted channel.",
-                        ephemeral=True
-                    )
-
-                    return
-
                 if channel.permissions_for(
                     interaction.guild.default_role
                 ).view_channel:
