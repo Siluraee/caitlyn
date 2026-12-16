@@ -85,6 +85,7 @@ class RouletteStore:
         current = self.get(guild_id, channel_id)
 
         if current and current[0] == mode and current[2] == role_id:
+
             return False
 
         self.save(
@@ -102,6 +103,7 @@ class RouletteStore:
         current = self.get(guild_id, channel_id)
 
         if current is None or current[0] != mode:
+
             return False
 
         with closing(sqlite3.connect(self.path)) as conn, conn:
@@ -126,6 +128,7 @@ class RouletteStore:
         current = self.get(guild_id, channel_id)
 
         if current is None:
+
             return False
 
         mode, remaining, role_id = current
@@ -165,8 +168,7 @@ async def setup(bot):
             self,
             interaction,
             mode,
-            enabled,
-            role=None
+            enabled
         ):
 
             channel = interaction.channel
@@ -202,10 +204,12 @@ async def setup(bot):
 
                     return
 
-                if role is None or role.is_default():
+                if channel.permissions_for(
+                    interaction.guild.default_role
+                ).view_channel:
 
                     await interaction.response.send_message(
-                        "Select a role held by members who have opted into Freakify.",
+                        "Use a private age-restricted channel reserved for participating adults.",
                         ephemeral=True
                     )
 
@@ -240,8 +244,7 @@ async def setup(bot):
                     self.store.enable(
                         guild_id,
                         channel.id,
-                        mode,
-                        role.id if role is not None else None
+                        mode
                     )
 
                     text = (
@@ -249,10 +252,6 @@ async def setup(bot):
                         "One eligible message every 10–40 messages. "
                         "Intensity is randomized."
                     )
-
-                    if mode == "freak":
-
-                        text += f" Participants: {role.mention}."
 
                 else:
 
@@ -299,21 +298,18 @@ async def setup(bot):
         )
         @app_commands.guild_only()
         @app_commands.describe(
-            enabled="True to start, false to stop",
-            consenting_role="Role for members who agreed to Freakify roulette"
+            enabled="True to start, false to stop"
         )
         async def freakifyroulette(
             self,
             interaction: discord.Interaction,
-            enabled: bool = True,
-            consenting_role: discord.Role | None = None
+            enabled: bool = True
         ):
 
             await self.configure(
                 interaction,
                 "freak",
-                enabled,
-                consenting_role
+                enabled
             )
 
         @commands.Cog.listener("on_message")
@@ -339,6 +335,7 @@ async def setup(bot):
                 return
 
             channel = message.channel
+
             guild_id = message.guild.id
 
             if self.store.get(guild_id, channel.id) is None:
@@ -372,22 +369,30 @@ async def setup(bot):
 
                 if mode == "freak":
 
-                    if not channel.is_nsfw() or role_id is None:
-
-                        return
-
-                    roles = getattr(
-                        message.author,
-                        "roles",
-                        ()
-                    )
-
-                    if not any(
-                        role.id == role_id
-                        for role in roles
+                    if (
+                        not channel.is_nsfw()
+                        or channel.permissions_for(
+                            message.guild.default_role
+                        ).view_channel
                     ):
 
                         return
+
+                    # Preserve previous settings until re-enabled.
+                    if role_id is not None:
+
+                        roles = getattr(
+                            message.author,
+                            "roles",
+                            ()
+                        )
+
+                        if not any(
+                            role.id == role_id
+                            for role in roles
+                        ):
+
+                            return
 
                 me = message.guild.me
 
