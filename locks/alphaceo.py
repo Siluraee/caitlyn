@@ -449,7 +449,7 @@ async def setup(bot):
     bot.register_lock(
         key="alphaceo",
         name="alphaceo",
-        description="a true leader never follows.",
+        description="grr... y/n.",
         transform=transform,
         supports_intensity=True
     )
