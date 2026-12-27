@@ -1,68 +1,173 @@
-import inspect
-import asyncio
-import logging
+
 import os
+import asyncio
+import inspect
+import logging
+import importlib
 import pkgutil
 
 import discord
+
 from discord import app_commands
-from discord.ext import commands
 from dotenv import load_dotenv
+from database import LockDatabase
 
 import locks
-from database import LockDatabase
+
 
 load_dotenv()
 
-logging.basicConfig(level=logging.INFO)
-log = logging.getLogger("speech-locks")
+TOKEN = os.getenv("DISCORD_TOKEN")
+TEST_GUILD_ID = os.getenv("TEST_GUILD_ID")
 
-WEBHOOK_NAME = "Speech Lock Relay"
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s"
+)
+
+log = logging.getLogger("SpeechBot")
 
 
-class SpeechBot(commands.Bot):
+# ==========================================
+# BOT CONFIGURATION
+# ==========================================
+
+class SpeechBot(discord.Client):
 
     def __init__(self):
 
         intents = discord.Intents.default()
+
+        intents.guilds = True
+        intents.members = True
+        intents.messages = True
         intents.message_content = True
 
-        super().__init__(
-            command_prefix="!",
-            intents=intents,
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        super().__init__(intents=intents)
+
+        self.tree = app_commands.CommandTree(self)
 
         self.db = LockDatabase()
+
         self.transforms = {}
+
         self.webhooks = {}
+
         self.channel_locks = {}
+
+        self.message_handlers = []
+
+    # ======================================
+    # STARTUP
+    # ======================================
 
     async def setup_hook(self):
 
-        for module in pkgutil.iter_modules(locks.__path__):
+        await self.load_locks()
 
-            if not module.name.startswith("_"):
+        self.register_unlock()
 
-                await self.load_extension(
-                    f"locks.{module.name}"
-                )
+        if TEST_GUILD_ID:
 
-        guild_id = os.getenv("TEST_GUILD_ID")
-
-        if guild_id:
-
-            guild = discord.Object(id=int(guild_id))
+            guild = discord.Object(
+                id=int(TEST_GUILD_ID)
+            )
 
             self.tree.copy_global_to(guild=guild)
 
-            synced = await self.tree.sync(guild=guild)
+            synced = await self.tree.sync(
+                guild=guild
+            )
 
         else:
 
             synced = await self.tree.sync()
 
-        log.info("Synced %d commands", len(synced))
+        log.info(
+            "Synced %s slash commands",
+            len(synced)
+        )
+
+    async def on_ready(self):
+
+        log.info(
+            "Logged in as %s (%s)",
+            self.user,
+            self.user.id
+        )
+
+        log.info(
+            "Loaded speech locks: %s",
+            ", ".join(self.transforms.keys())
+        )
+
+    # ======================================
+    # AUTOMATIC LOCK LOADER
+    # ======================================
+
+    async def load_locks(self):
+
+        modules = list(
+            pkgutil.iter_modules(locks.__path__)
+        )
+
+        modules.sort(
+            key=lambda module: (
+                module.name == "roulette",
+                module.name
+            )
+        )
+
+        for module in modules:
+
+            if module.name.startswith("_"):
+                continue
+
+            try:
+
+                imported = importlib.import_module(
+                    f"locks.{module.name}"
+                )
+
+                setup = getattr(
+                    imported,
+                    "setup",
+                    None
+                )
+
+                if setup is None:
+                    continue
+
+                result = setup(self)
+
+                if inspect.isawaitable(result):
+                    await result
+
+                log.info(
+                    "Loaded locks.%s",
+                    module.name
+                )
+
+            except Exception:
+
+                log.exception(
+                    "Failed to load locks.%s",
+                    module.name
+                )
+
+    # ======================================
+    # OPTIONAL MESSAGE HANDLERS
+    # ======================================
+
+    def register_message_handler(self, handler):
+
+        if handler not in self.message_handlers:
+
+            self.message_handlers.append(handler)
+
+    # ======================================
+    # REGISTER SPEECH LOCK
+    # ======================================
 
     def register_lock(
         self,
@@ -72,10 +177,6 @@ class SpeechBot(commands.Bot):
         transform,
         supports_intensity=False
     ):
-
-        if key in self.transforms:
-
-            raise ValueError(f"Duplicate lock: {key}")
 
         self.transforms[key] = (
             transform,
@@ -88,80 +189,88 @@ class SpeechBot(commands.Bot):
             intensity=3
         ):
 
+            if interaction.guild is None:
+
+                await interaction.response.send_message(
+                    "This command can only be used in a server.",
+                    ephemeral=True
+                )
+
+                return
+
             if member.bot:
 
                 await interaction.response.send_message(
-                    "You cannot lock a bot.",
+                    "You cannot speech-lock a bot.",
                     ephemeral=True
                 )
 
                 return
 
-            if not 1 <= intensity <= 5:
+            # AI processing sends messages to Google.
+            # During testing, Alpha CEO is self-only.
+
+            if (
+                key == "alphaceo"
+                and member.id != interaction.user.id
+            ):
 
                 await interaction.response.send_message(
-                    "Choose an intensity from 1 to 5.",
+                    "AI Alpha CEO is currently self-only during testing.",
                     ephemeral=True
                 )
 
                 return
 
-            self.db.set(
-                interaction.guild_id,
-                member.id,
-                key,
-                intensity
+            await interaction.response.defer(
+                thinking=True
             )
 
-            display = discord.utils.escape_markdown(
-                member.display_name
-            )
+            try:
 
-            level = (
-                f" (intensity {intensity}/5)"
-                if supports_intensity
-                else ""
-            )
+                level = max(
+                    1,
+                    min(5, int(intensity))
+                )
 
-            await interaction.response.send_message(
-                f"**{display}** now has the **{key} lock**{level}.",
-                allowed_mentions=discord.AllowedMentions.none()
-            )
+                self.db.set(
+                    interaction.guild.id,
+                    member.id,
+                    key,
+                    level
+                )
+
+                response = (
+                    f"{member.mention} is now "
+                    f"**{name}** locked."
+                )
+
+                if supports_intensity:
+
+                    response += (
+                        f"\nIntensity: **{level}/5**"
+                    )
+
+                await interaction.followup.send(
+                    response,
+                    allowed_mentions=discord.AllowedMentions.none()
+                )
+
+            except Exception:
+
+                log.exception(
+                    "Failed to activate %s",
+                    key
+                )
+
+                await interaction.followup.send(
+                    "Failed to activate the speech lock.",
+                    ephemeral=True
+                )
 
         if supports_intensity:
 
-            @app_commands.command(
-                name=name,
-                description=description
-            )
-            @app_commands.guild_only()
-            @app_commands.describe(
-                member="The member to lock",
-                intensity="Choose how intense the transformation is"
-            )
-            @app_commands.choices(intensity=[
-                app_commands.Choice(
-                    name="1 - Subtle",
-                    value=1
-                ),
-                app_commands.Choice(
-                    name="2 - Cute",
-                    value=2
-                ),
-                app_commands.Choice(
-                    name="3 - UwUified",
-                    value=3
-                ),
-                app_commands.Choice(
-                    name="4 - Unbearable",
-                    value=4
-                ),
-                app_commands.Choice(
-                    name="5 - Absolutely deranged",
-                    value=5
-                ),
-            ])
-            async def apply_level(
+            async def callback(
                 interaction: discord.Interaction,
                 member: discord.Member,
                 intensity: int = 3
@@ -173,16 +282,39 @@ class SpeechBot(commands.Bot):
                     intensity
                 )
 
-            self.tree.add_command(apply_level)
+            callback = app_commands.describe(
+                member="Choose a member",
+                intensity="Choose an intensity from 1 to 5"
+            )(callback)
+
+            callback = app_commands.choices(
+                intensity=[
+                    app_commands.Choice(
+                        name="1",
+                        value=1
+                    ),
+                    app_commands.Choice(
+                        name="2",
+                        value=2
+                    ),
+                    app_commands.Choice(
+                        name="3",
+                        value=3
+                    ),
+                    app_commands.Choice(
+                        name="4",
+                        value=4
+                    ),
+                    app_commands.Choice(
+                        name="5",
+                        value=5
+                    ),
+                ]
+            )(callback)
 
         else:
 
-            @app_commands.command(
-                name=name,
-                description=description
-            )
-            @app_commands.guild_only()
-            async def apply_basic(
+            async def callback(
                 interaction: discord.Interaction,
                 member: discord.Member
             ):
@@ -192,176 +324,298 @@ class SpeechBot(commands.Bot):
                     member
                 )
 
-            self.tree.add_command(apply_basic)
+            callback = app_commands.describe(
+                member="Choose a member"
+            )(callback)
+
+        command = app_commands.Command(
+            name=name,
+            description=description,
+            callback=callback
+        )
+
+        self.tree.add_command(command)
+
+        log.info(
+            "Registered /%s",
+            name
+        )
+
+    # ======================================
+    # UNLOCK COMMAND
+    # ======================================
+
+    def register_unlock(self):
+
+        @self.tree.command(
+            name="unlock",
+            description="Remove a speech lock from a member."
+        )
+
+        @app_commands.describe(
+            member="Choose a member to unlock"
+        )
+
+        async def unlock(
+            interaction: discord.Interaction,
+            member: discord.Member
+        ):
+
+            if interaction.guild is None:
+
+                await interaction.response.send_message(
+                    "This command can only be used in a server.",
+                    ephemeral=True
+                )
+
+                return
+
+            await interaction.response.defer(
+                thinking=True
+            )
+
+            try:
+
+                existing = self.db.get(
+                    interaction.guild.id,
+                    member.id
+                )
+
+                if not existing:
+
+                    await interaction.followup.send(
+                        f"{member.mention} is not speech-locked.",
+                        allowed_mentions=discord.AllowedMentions.none()
+                    )
+
+                    return
+
+                self.db.remove(
+                    interaction.guild.id,
+                    member.id
+                )
+
+                await interaction.followup.send(
+                    f"{member.mention} has been unlocked.",
+                    allowed_mentions=discord.AllowedMentions.none()
+                )
+
+            except Exception:
+
+                log.exception(
+                    "Failed to remove speech lock"
+                )
+
+                await interaction.followup.send(
+                    "Failed to remove the speech lock.",
+                    ephemeral=True
+                )
+
+    # ======================================
+    # WEBHOOK MANAGEMENT
+    # ======================================
 
     async def get_webhook(self, channel):
 
-        hook = self.webhooks.get(channel.id)
+        if isinstance(channel, discord.Thread):
 
-        if hook is not None:
+            channel = channel.parent
 
-            return hook
+        if channel is None:
 
-        for hook in await channel.webhooks():
+            return None
 
-            if hook.name == WEBHOOK_NAME and hook.user and (
-                hook.user.id == self.user.id
-                and hook.token
-                and hook.type == discord.WebhookType.incoming
+        if not hasattr(channel, "webhooks"):
+
+            return None
+
+        cached = self.webhooks.get(channel.id)
+
+        if cached is not None:
+
+            return cached
+
+        webhooks = await channel.webhooks()
+
+        for webhook in webhooks:
+
+            if (
+                webhook.name == "Speech Lock Relay"
+                and webhook.user is not None
+                and webhook.user.id == self.user.id
+                and webhook.token is not None
             ):
 
-                self.webhooks[channel.id] = hook
+                self.webhooks[channel.id] = webhook
 
-                return hook
+                return webhook
 
-        hook = await channel.create_webhook(
-            name=WEBHOOK_NAME
+        webhook = await channel.create_webhook(
+            name="Speech Lock Relay",
+            reason="Speech lock message relay"
         )
 
-        self.webhooks[channel.id] = hook
+        self.webhooks[channel.id] = webhook
 
-        return hook
+        return webhook
 
-    async def on_ready(self):
+    # ======================================
+    # ASYNC AND SYNC TRANSFORM SUPPORT
+    # ======================================
 
-        log.info("Online as %s", self.user)
+    async def apply_transform(
+        self,
+        text,
+        lock_type,
+        intensity=3
+    ):
 
-    async def on_message(self, message):
+        registered = self.transforms.get(lock_type)
 
-        await self.rewrite_message(message)
+        if registered is None:
 
-    async def on_message_edit(self, before, after):
+            return None
 
-        if before.content != after.content:
+        transform, supports_intensity = registered
 
-            await self.rewrite_message(after)
+        try:
 
-    async def rewrite_message(self, message):
-
-        if (
-            not message.guild
-            or message.author.bot
-            or message.webhook_id
-            or not message.content
-            or message.stickers
-            or message.poll
-            or message.type not in (
-                discord.MessageType.default,
-                discord.MessageType.reply
+            result = (
+                transform(text, intensity)
+                if supports_intensity
+                else transform(text)
             )
-        ):
 
-            return
+            # Gemini returns an awaitable.
+            # Regular locks return strings.
+
+            if inspect.isawaitable(result):
+
+                result = await result
+
+            if not isinstance(result, str):
+
+                return None
+
+            if not result.strip():
+
+                return None
+
+            if len(result) > 2000:
+
+                return None
+
+            return result
+
+        except Exception:
+
+            log.exception(
+                "Speech transformer failed: %s",
+                lock_type
+            )
+
+            return None
+
+    # ======================================
+    # MESSAGE REWRITING
+    # ======================================
+
+    async def rewrite_message(
+        self,
+        message,
+        lock_type,
+        intensity=3
+    ):
+
+        if message.guild is None:
+
+            return False
+
+        if message.author.bot:
+
+            return False
+
+        if message.webhook_id is not None:
+
+            return False
+
+        if not message.content.strip():
+
+            return False
 
         channel = message.channel
 
-        thread = (
-            channel
-            if isinstance(channel, discord.Thread)
-            else None
+        if not isinstance(
+            channel,
+            (discord.TextChannel, discord.Thread)
+        ):
+
+            return False
+
+        permissions = channel.permissions_for(
+            message.guild.me
         )
 
-        parent = thread.parent if thread else channel
+        if not permissions.manage_messages:
 
-        if not isinstance(parent, discord.TextChannel):
+            log.warning(
+                "Missing Manage Messages in channel %s",
+                channel.id
+            )
 
-            return
+            return False
 
-        guild_id = message.guild.id
+        webhook_channel = (
+            channel.parent
+            if isinstance(channel, discord.Thread)
+            else channel
+        )
 
-        user_id = message.author.id
+        if webhook_channel is None:
 
-        if not self.db.get(guild_id, user_id):
+            return False
 
-            return
+        webhook_permissions = (
+            webhook_channel.permissions_for(
+                message.guild.me
+            )
+        )
+
+        if not webhook_permissions.manage_webhooks:
+
+            log.warning(
+                "Missing Manage Webhooks in channel %s",
+                channel.id
+            )
+
+            return False
 
         mutex = self.channel_locks.setdefault(
-            parent.id,
+            channel.id,
             asyncio.Lock()
         )
 
         async with mutex:
 
-            state = self.db.get(guild_id, user_id)
+            result = await self.apply_transform(
+                message.content,
+                lock_type,
+                intensity
+            )
 
-            if state is None:
+            if result is None:
 
-                return
+                return False
 
-            key, intensity = state
+            if result == message.content:
 
-            registered = self.transforms.get(key)
+                return False
 
-            if registered is None:
+            # Preserve attachments.
 
-                return
+            async def get_files():
 
-            transform, supports_intensity = registered
-
-            me = message.guild.me
-
-            if me is None:
-
-                return
-
-            permissions = channel.permissions_for(me)
-
-            if (
-                not permissions.manage_messages
-                or not parent.permissions_for(me).manage_webhooks
-            ):
-
-                log.warning(
-                    "Missing permissions in channel %s",
-                    channel.id
-                )
-
-                 return
-
-            try:
-
-                result = (
-                    transform(message.content, intensity)
-                    if supports_intensity
-                    else transform(message.content)
-                )
-
-                if inspect.isawaitable(result):
-                    result = await result
-
-            except Exception:
-
-                log.exception("Speech transformer failed")
-
-                return
-
-            if (
-                result == message.content
-                or not result
-                or len(result) > 2000
-            ):
-
-                return
-
-            try:
-
-                current = await channel.fetch_message(
-                    message.id
-                )
-
-            except discord.HTTPException:
-
-                return
-
-            if current.content != message.content:
-
-                return
-
-            files = []
-
-            sent = None
-
-            try:
+                files = []
 
                 for attachment in message.attachments:
 
@@ -371,133 +625,229 @@ class SpeechBot(commands.Bot):
                         )
                     )
 
-                hook = await self.get_webhook(parent)
+                return files
 
-                options = (
-                    {"thread": thread}
-                    if thread
-                    else {}
+            async def send_relay():
+
+                webhook = await self.get_webhook(
+                    channel
                 )
 
-                if files:
+                if webhook is None:
 
-                    options["files"] = files
+                    return None
 
-                sent = await hook.send(
-                    result,
-                    username=message.author.display_name[:80],
-                    avatar_url=str(
+                kwargs = {
+                    "content": result,
+                    "username": message.author.display_name[:80],
+                    "avatar_url": str(
                         message.author.display_avatar.url
                     ),
-                    allowed_mentions=discord.AllowedMentions.none(),
-                    wait=True,
-                    **options
+                    "allowed_mentions": (
+                        discord.AllowedMentions.none()
+                    ),
+                    "wait": True,
+                }
+
+                if isinstance(
+                    channel,
+                    discord.Thread
+                ):
+
+                    kwargs["thread"] = channel
+
+                if message.attachments:
+
+                    kwargs["files"] = await get_files()
+
+                return await webhook.send(**kwargs)
+
+            try:
+
+                try:
+
+                    relayed = await send_relay()
+
+                except discord.NotFound:
+
+                    self.webhooks.pop(
+                        webhook_channel.id,
+                        None
+                    )
+
+                    relayed = await send_relay()
+
+                if relayed is None:
+
+                    return False
+
+            except discord.Forbidden:
+
+                log.warning(
+                    "Webhook permission denied in %s",
+                    channel.id
                 )
+
+                return False
+
+            except Exception:
+
+                log.exception(
+                    "Failed to send transformed message"
+                )
+
+                return False
+
+            # Delete the original only after
+            # the webhook successfully sends.
+
+            try:
 
                 await message.delete()
 
-            except discord.HTTPException:
+            except discord.NotFound:
 
-                if sent is not None:
+                pass
 
-                    try:
-
-                        await sent.delete()
-
-                    except discord.HTTPException:
-
-                        log.exception(
-                            "Could not remove duplicate webhook message"
-                        )
-
-                self.webhooks.pop(parent.id, None)
+            except Exception:
 
                 log.exception(
-                    "Could not rewrite message %s",
-                    message.id
+                    "Failed to delete original message"
                 )
 
-            finally:
+                try:
 
-                for file in files:
+                    await relayed.delete()
 
-                    file.close()
+                except Exception:
 
+                    pass
+
+                return False
+
+            return True
+
+    # ======================================
+    # INCOMING MESSAGES
+    # ======================================
+
+    async def on_message(self, message):
+
+        if message.guild is None:
+
+            return
+
+        if message.author.bot:
+
+            return
+
+        if message.webhook_id is not None:
+
+            return
+
+        if not message.content.strip():
+
+            return
+
+        try:
+
+            active_lock = self.db.get(
+                message.guild.id,
+                message.author.id
+            )
+
+            if active_lock:
+
+                lock_type, intensity = active_lock
+
+                await self.rewrite_message(
+                    message,
+                    lock_type,
+                    intensity
+                )
+
+                return
+
+            for handler in self.message_handlers:
+
+                result = handler(message)
+
+                if inspect.isawaitable(result):
+
+                    result = await result
+
+                if result:
+
+                    return
+
+        except Exception:
+
+            log.exception(
+                "Failed to process incoming message"
+            )
+
+
+# ==========================================
+# CREATE BOT
+# ==========================================
 
 bot = SpeechBot()
 
 
-@bot.tree.command(
-    name="unlock",
-    description="Remove a member's speech lock"
-)
-@app_commands.guild_only()
-async def unlock(
-    interaction: discord.Interaction,
-    member: discord.Member
-):
-
-    guild = interaction.guild
-
-    removed = bot.db.remove(
-        guild.id,
-        member.id
-    )
-
-    await interaction.response.send_message(
-        f"**{member.display_name}** has been unlocked."
-        if removed
-        else "That member is not locked.",
-        allowed_mentions=discord.AllowedMentions.none()
-    )
-
+# ==========================================
+# SLASH COMMAND ERROR HANDLER
+# ==========================================
 
 @bot.tree.error
-async def command_error(
-    interaction: discord.Interaction,
-    error: app_commands.AppCommandError
+async def on_app_command_error(
+    interaction,
+    error
 ):
 
-    if isinstance(error, app_commands.CheckFailure):
+    log.error(
+        "Slash command error: %s",
+        error,
+        exc_info=(
+            type(error),
+            error,
+            error.__traceback__
+        )
+    )
 
-        reply = "You do not have permission to use this command."
+    try:
 
-    else:
+        if interaction.response.is_done():
 
-        log.error(
-            "Command failed",
-            exc_info=(
-                type(error),
-                error,
-                error.__traceback__
+            await interaction.followup.send(
+                "An error occurred while running this command.",
+                ephemeral=True
             )
-        )
 
-        reply = "An error occurred. Check the bot logs."
+        else:
 
-    if interaction.response.is_done():
+            await interaction.response.send_message(
+                "An error occurred while running this command.",
+                ephemeral=True
+            )
 
-        await interaction.followup.send(
-            reply,
-            ephemeral=True
-        )
+    except discord.HTTPException:
 
-    else:
+        pass
 
-        await interaction.response.send_message(
-            reply,
-            ephemeral=True
-        )
 
+# ==========================================
+# RUN BOT
+# ==========================================
 
 if __name__ == "__main__":
 
-    token = os.getenv("DISCORD_TOKEN")
-
-    if not token:
+    if not TOKEN:
 
         raise RuntimeError(
-            "Set DISCORD_TOKEN in your .env file."
+            "DISCORD_TOKEN environment variable is missing."
         )
 
-    bot.run(token)
+    bot.run(
+        TOKEN,
+        log_handler=None
+    )
