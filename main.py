@@ -316,7 +316,7 @@ class SpeechBot(commands.Bot):
                     channel.id
                 )
 
-                           return
+                 return
 
             try:
 
