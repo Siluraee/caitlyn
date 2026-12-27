@@ -316,7 +316,7 @@ class SpeechBot(commands.Bot):
                     channel.id
                 )
 
-                return
+                           return
 
             try:
 
@@ -325,6 +325,9 @@ class SpeechBot(commands.Bot):
                     if supports_intensity
                     else transform(message.content)
                 )
+
+                if inspect.isawaitable(result):
+                    result = await result
 
             except Exception:
 
